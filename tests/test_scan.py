@@ -188,6 +188,21 @@ class ScanTest(unittest.TestCase):
             self.assertIn(b'filename="Dockerfile"', upload)
             self.assertIn(b"FROM python:3.8", upload)
 
+    def test_directories_are_skipped_but_their_dockerfiles_and_symlinks_are_scanned(self):
+        templates = self.repo / "Dockerfile.templates"
+        templates.mkdir()
+        (templates / "Dockerfile").write_text("FROM python:3.8\n")
+        (self.repo / "Dockerfile.dirlink").symlink_to(templates)
+        (self.repo / "Dockerfile.link").symlink_to(self.repo / "Dockerfile")
+        result, _ = self.scan()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Found 3 Dockerfile(s)", result.stdout)
+        self.assertEqual(len(self.server.uploads), 3)
+
+    def test_broken_symlink_fails_the_scan(self):
+        (self.repo / "Dockerfile.broken").symlink_to(self.repo / "missing")
+        self.assert_incomplete(*self.scan(), "curl exit 26")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -22,7 +22,8 @@ echo ""
 mapfile -t DOCKERFILES < <(find "${SEARCH_PATH:-.}" \
   \( -name "Dockerfile" -o -name "*.dockerfile" -o -name "Dockerfile.*" \) \
   ! -name "*.dockerignore" \
-  ! -path "*/node_modules/*" ! -path "*/.git/*" ! -path "*/vendor/*" 2>/dev/null | sort)
+  ! -exec test -d {} \; \
+  ! -path "*/node_modules/*" ! -path "*/.git/*" ! -path "*/vendor/*" -print 2>/dev/null | sort)
 
 if [ ${#DOCKERFILES[@]} -eq 0 ]; then
   echo "ℹ No Dockerfiles found in ${SEARCH_PATH:-.}"
