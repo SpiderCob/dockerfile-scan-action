@@ -11,6 +11,7 @@ WORST_SEV="NONE"
 TOTAL_FINDINGS=0
 SHOULD_FAIL=false
 COMMENT_LINES=()
+FAILED_FILES=0
 
 echo "🔍 SpiderCob Dockerfile Scanner"
 echo "   Searching: ${SEARCH_PATH:-.}"
@@ -20,6 +21,7 @@ echo ""
 # Find all Dockerfiles
 mapfile -t DOCKERFILES < <(find "${SEARCH_PATH:-.}" \
   \( -name "Dockerfile" -o -name "*.dockerfile" -o -name "Dockerfile.*" \) \
+  ! -name "*.dockerignore" \
   ! -path "*/node_modules/*" ! -path "*/.git/*" ! -path "*/vendor/*" 2>/dev/null | sort)
 
 if [ ${#DOCKERFILES[@]} -eq 0 ]; then
@@ -35,16 +37,68 @@ echo ""
 COMMENT_LINES+=("## 🕸️ SpiderCob Dockerfile Security Scan")
 COMMENT_LINES+=("")
 
+RESPONSE_FILE=$(mktemp)
+trap 'rm -f "$RESPONSE_FILE"' EXIT
+
+# Exits non-zero unless stdin is a complete scan result
+VALIDATE_RESPONSE='
+import sys, json
+LEVELS = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")
+d = json.load(sys.stdin)
+assert d["risk_level"] in LEVELS + ("NONE",)
+assert isinstance(d["findings"], list)
+for f in d["findings"]:
+    assert f["severity"] in LEVELS
+    assert isinstance(f.get("title", ""), str)
+'
+
+scan_failed() {
+  FAILED_FILES=$((FAILED_FILES + 1))
+  echo "::error::Scan did not complete for $DFILE: $1"
+  COMMENT_LINES+=("### ❌ \`$DFILE\`")
+  COMMENT_LINES+=("**Scan did not complete:** $1")
+  COMMENT_LINES+=("")
+}
+
 for DFILE in "${DOCKERFILES[@]}"; do
   echo "── Scanning: $DFILE"
 
-  RESULT=$(curl -sf \
+  if [ -z "${SPIDERCOB_TOKEN:-}" ]; then
+    scan_failed "no API token. Set the 'token' input, e.g. token: \${{ secrets.SPIDERCOB_TOKEN }} (secrets are not available to pull requests from forks)."
+    continue
+  fi
+
+  # The API only accepts certain upload names, so always send "Dockerfile"
+  UPLOAD_PATH=${DFILE//\\/\\\\}
+  UPLOAD_PATH=${UPLOAD_PATH//\"/\\\"}
+
+  CURL_STATUS=0
+  HTTP_CODE=$(curl -s --connect-timeout 10 --max-time 60 \
+    -o "$RESPONSE_FILE" -w '%{http_code}' \
     -X POST "${API_URL:-https://spidercob.com}/api/scans/dockerfile" \
     -H "Authorization: Bearer ${SPIDERCOB_TOKEN}" \
-    -F "file=@${DFILE}" 2>/dev/null) || {
-    echo "  ⚠ API call failed for $DFILE (check SPIDERCOB_TOKEN)"
+    -F "file=@\"${UPLOAD_PATH}\";filename=Dockerfile" 2>/dev/null) || CURL_STATUS=$?
+
+  if [ "$CURL_STATUS" -eq 28 ]; then
+    scan_failed "the API request timed out. Re-run the job, or check that 'api-url' is reachable from the runner."
     continue
-  }
+  elif [ "$CURL_STATUS" -ne 0 ]; then
+    scan_failed "the API request failed (curl exit $CURL_STATUS). Check 'api-url' and the runner's network access."
+    continue
+  fi
+
+  case "$HTTP_CODE" in
+    200) ;;
+    401|403) scan_failed "the API rejected the token (HTTP $HTTP_CODE). Check the SPIDERCOB_TOKEN secret."; continue ;;
+    429) scan_failed "the API rate limit was exceeded (HTTP 429). Re-run the job later."; continue ;;
+    *) scan_failed "the API returned HTTP $HTTP_CODE. Check 'api-url' and that the file is a valid Dockerfile under 512 KB, or re-run the job."; continue ;;
+  esac
+
+  if ! python3 -c "$VALIDATE_RESPONSE" < "$RESPONSE_FILE" 2>/dev/null; then
+    scan_failed "the API returned a malformed response. Check that 'api-url' points to a SpiderCob API, or re-run the job."
+    continue
+  fi
+  RESULT=$(cat "$RESPONSE_FILE")
 
   RISK=$(echo "$RESULT" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('risk_level','NONE'))")
   VERDICT=$(echo "$RESULT" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('verdict','ALLOW'))")
@@ -106,15 +160,30 @@ for f in d.get('findings', []):
   fi
 done
 
+RISK_OUTPUT=$WORST_SEV
+COUNT_OUTPUT=$TOTAL_FINDINGS
+if [ "$FAILED_FILES" -gt 0 ]; then
+  RISK_OUTPUT=INCOMPLETE
+  COUNT_OUTPUT=unknown
+  # Insert below the heading
+  COMMENT_LINES=("${COMMENT_LINES[@]:0:2}"
+    "❌ **The scan did not complete:** $FAILED_FILES of ${#DOCKERFILES[@]} Dockerfile(s) could not be scanned. This is not a pass."
+    ""
+    "${COMMENT_LINES[@]:2}")
+fi
+
 echo ""
 echo "══════════════════════════════════════"
-echo "  Total findings : $TOTAL_FINDINGS"
-echo "  Worst severity : $WORST_SEV"
+echo "  Total findings : $COUNT_OUTPUT"
+echo "  Worst severity : $RISK_OUTPUT"
+if [ "$FAILED_FILES" -gt 0 ]; then
+  echo "  Not scanned    : $FAILED_FILES of ${#DOCKERFILES[@]}"
+fi
 echo "══════════════════════════════════════"
 
 # Write GitHub outputs
-echo "risk_level=$WORST_SEV"         >> "$GITHUB_OUTPUT"
-echo "findings_count=$TOTAL_FINDINGS" >> "$GITHUB_OUTPUT"
+echo "risk_level=$RISK_OUTPUT"      >> "$GITHUB_OUTPUT"
+echo "findings_count=$COUNT_OUTPUT" >> "$GITHUB_OUTPUT"
 
 COMMENT_LINES+=("---")
 COMMENT_LINES+=("*Powered by [SpiderCob](https://spidercob.com) • [View full report](https://spidercob.com/dashboard)*")
@@ -130,6 +199,14 @@ COMMENT_BODY=$(printf '%s\n' "${COMMENT_LINES[@]}")
 if [ "$SHOULD_FAIL" = true ]; then
   echo ""
   echo "❌ Failing: found issues at or above ${FAIL_ON} severity"
+fi
+
+if [ "$FAILED_FILES" -gt 0 ]; then
+  echo ""
+  echo "❌ Failing: the scan did not complete ($FAILED_FILES of ${#DOCKERFILES[@]} Dockerfile(s) not scanned)"
+fi
+
+if [ "$SHOULD_FAIL" = true ] || [ "$FAILED_FILES" -gt 0 ]; then
   exit 1
 fi
 

@@ -25,10 +25,10 @@ inputs:
 
 outputs:
   risk-level:
-    description: 'Highest risk level found across all Dockerfiles'
+    description: 'Highest risk level found across all Dockerfiles, or INCOMPLETE if any could not be scanned'
     value: ${{ steps.scan.outputs.risk_level }}
   findings-count:
-    description: 'Total number of findings'
+    description: 'Total number of findings, or unknown if the scan did not complete'
     value: ${{ steps.scan.outputs.findings_count }}
 
 runs:
@@ -45,7 +45,7 @@ runs:
       run: ${{ github.action_path }}/scan.sh
 
     - name: Post PR comment
-      if: github.event_name == 'pull_request' && steps.scan.outputs.comment_body != ''
+      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.scan.outputs.comment_body != '' }}
       uses: actions/github-script@v7
       with:
         script: |

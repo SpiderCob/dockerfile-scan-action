@@ -29,7 +29,11 @@ Code review checklist for `SpiderCob/dockerfile-scan-action`, used when reviewin
   ```bash
   bash -n scan.sh && shellcheck -S warning scan.sh
   ```
-- **Local smoke run** (no automated test suite; API calls fail and are skipped without a real token):
+- **Tests** (run `scan.sh` against a local stub API):
+  ```bash
+  python3 -m unittest discover -s tests -v
+  ```
+- **Local smoke run** (exits 1 as incomplete without a real token):
   ```bash
   mkdir -p /tmp/df && printf 'FROM python:3.8\n' > /tmp/df/Dockerfile
   GITHUB_OUTPUT=/tmp/gh_out FAIL_ON=HIGH SEARCH_PATH=/tmp/df SPIDERCOB_TOKEN=dummy ./scan.sh
