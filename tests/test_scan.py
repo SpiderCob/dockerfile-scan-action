@@ -136,7 +136,7 @@ class ScanTest(unittest.TestCase):
                 self.reply(status, CLEAN)
                 self.assert_incomplete(*self.scan(), reason)
 
-    def test_malformed_responses(self):
+    def test_malformed_responses(self, **env):
         payloads = [
             "",
             "<html>Sign in</html>",
@@ -154,7 +154,10 @@ class ScanTest(unittest.TestCase):
         for payload in payloads:
             with self.subTest(payload=payload):
                 self.reply(200, payload)
-                self.assert_incomplete(*self.scan(), "malformed response")
+                self.assert_incomplete(*self.scan(**env), "malformed response")
+
+    def test_malformed_responses_with_python_optimizations(self):
+        self.test_malformed_responses(PYTHONOPTIMIZE="1")
 
     def test_timeout(self):
         shim = self.tmp / "bin" / "curl"

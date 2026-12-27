@@ -45,12 +45,15 @@ trap 'rm -f "$RESPONSE_FILE"' EXIT
 VALIDATE_RESPONSE='
 import sys, json
 LEVELS = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")
+def require(ok):
+    if not ok:
+        sys.exit(1)
 d = json.load(sys.stdin)
-assert d["risk_level"] in LEVELS + ("NONE",)
-assert isinstance(d["findings"], list)
+require(d["risk_level"] in LEVELS + ("NONE",))
+require(isinstance(d["findings"], list))
 for f in d["findings"]:
-    assert f["severity"] in LEVELS
-    assert isinstance(f.get("title", ""), str)
+    require(f["severity"] in LEVELS)
+    require(isinstance(f.get("title", ""), str))
 '
 
 scan_failed() {
