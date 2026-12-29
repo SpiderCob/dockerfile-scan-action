@@ -206,6 +206,60 @@ class ScanTest(unittest.TestCase):
         (self.repo / "Dockerfile.broken").symlink_to(self.repo / "missing")
         self.assert_incomplete(*self.scan(), "curl exit 26")
 
+    def lock(self, path):
+        path.chmod(0)
+        self.addCleanup(path.chmod, 0o755)
+
+    def assert_discovery_failed(self, result, output, reason):
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("::error::Scan did not complete: ", result.stdout)
+        self.assertIn(reason, result.stdout)
+        self.assertNotIn("No Dockerfiles found", result.stdout)
+        self.assertIn("risk_level=INCOMPLETE\nfindings_count=unknown\n", output)
+        self.assertIn("The scan did not complete", output)
+        self.assertIn(reason, output)
+        self.assertEqual(self.server.uploads, [])
+
+    def test_missing_search_path(self):
+        self.assert_discovery_failed(
+            *self.scan(SEARCH_PATH=str(self.tmp / "absent")), "does not exist"
+        )
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read any directory")
+    def test_unreadable_search_path(self):
+        self.lock(self.repo)
+        self.assert_discovery_failed(*self.scan(), "Permission denied")
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read any directory")
+    def test_unreadable_subdirectory(self):
+        (self.repo / "private").mkdir()
+        self.lock(self.repo / "private")
+        self.assert_discovery_failed(*self.scan(), "Permission denied")
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read any directory")
+    def test_excluded_directories_are_not_searched(self):
+        for name in ("node_modules", ".git", "vendor"):
+            (self.repo / name).mkdir()
+            self.lock(self.repo / name)
+        result, _ = self.scan()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(self.server.uploads), 1)
+
+    def test_directory_without_dockerfiles_passes(self):
+        empty = self.tmp / "empty"
+        empty.mkdir()
+        result, output = self.scan(SEARCH_PATH=str(empty))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("No Dockerfiles found", result.stdout)
+        self.assertEqual(output, "risk_level=NONE\nfindings_count=0\n")
+
+    def test_symlinked_search_path_is_searched(self):
+        link = self.tmp / "link"
+        link.symlink_to(self.repo)
+        result, _ = self.scan(SEARCH_PATH=str(link))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(self.server.uploads), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

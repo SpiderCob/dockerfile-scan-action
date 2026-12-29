@@ -18,12 +18,43 @@ echo "   Searching: ${SEARCH_PATH:-.}"
 echo "   Fail on:   ${FAIL_ON:-HIGH}"
 echo ""
 
+DISCOVERED_FILE=$(mktemp)
+FIND_ERRORS=$(mktemp)
+RESPONSE_FILE=$(mktemp)
+trap 'rm -f "$DISCOVERED_FILE" "$FIND_ERRORS" "$RESPONSE_FILE"' EXIT
+
+discovery_failed() {
+  echo "::error::Scan did not complete: $1"
+  {
+    echo "risk_level=INCOMPLETE"
+    echo "findings_count=unknown"
+    echo "comment_body<<SPIDERCOB_EOF"
+    echo "## 🕸️ SpiderCob Dockerfile Security Scan"
+    echo ""
+    echo "❌ **The scan did not complete:** $1"
+    echo "SPIDERCOB_EOF"
+  } >> "$GITHUB_OUTPUT"
+  exit 1
+}
+
 # Find all Dockerfiles
-mapfile -t DOCKERFILES < <(find "${SEARCH_PATH:-.}" \
+if [ ! -e "${SEARCH_PATH:-.}" ]; then
+  discovery_failed "path '${SEARCH_PATH}' does not exist. Set the 'path' input to a directory in the repository, and run actions/checkout before this action."
+fi
+
+# -H follows a symlinked search path
+if ! find -H "${SEARCH_PATH:-.}" \
+  \( -path "*/node_modules" -o -path "*/.git" -o -path "*/vendor" \) -prune -o \
   \( -name "Dockerfile" -o -name "*.dockerfile" -o -name "Dockerfile.*" \) \
   ! -name "*.dockerignore" \
   ! -exec test -d {} \; \
-  ! -path "*/node_modules/*" ! -path "*/.git/*" ! -path "*/vendor/*" -print 2>/dev/null | sort)
+  ! -path "*/node_modules/*" ! -path "*/.git/*" ! -path "*/vendor/*" -print \
+  > "$DISCOVERED_FILE" 2> "$FIND_ERRORS"; then
+  discovery_failed "could not search '${SEARCH_PATH:-.}' ($(head -n 1 "$FIND_ERRORS")). Check the permissions of the 'path' directory and its subdirectories."
+fi
+
+sort -o "$DISCOVERED_FILE" "$DISCOVERED_FILE"
+mapfile -t DOCKERFILES < "$DISCOVERED_FILE"
 
 if [ ${#DOCKERFILES[@]} -eq 0 ]; then
   echo "ℹ No Dockerfiles found in ${SEARCH_PATH:-.}"
@@ -37,9 +68,6 @@ echo ""
 
 COMMENT_LINES+=("## 🕸️ SpiderCob Dockerfile Security Scan")
 COMMENT_LINES+=("")
-
-RESPONSE_FILE=$(mktemp)
-trap 'rm -f "$RESPONSE_FILE"' EXIT
 
 # Exits non-zero unless stdin is a complete scan result
 VALIDATE_RESPONSE='

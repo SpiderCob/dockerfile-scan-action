@@ -9,7 +9,7 @@ Automatically scan Dockerfiles in your repo for:
 - **COPY . .** (leaks entire build context into image)
 - 15+ additional rules
 
-Posts findings as a PR comment. Fails the check at your chosen severity threshold, or if any Dockerfile could not be scanned.
+Posts findings as a PR comment. Fails the check at your chosen severity threshold, or if the scan could not be completed.
 
 ## Usage
 
@@ -53,6 +53,8 @@ jobs:
 ## Incomplete scans
 
 The step fails, whatever `fail-on` is set to, if any Dockerfile cannot be scanned: missing or rejected token, HTTP error, timeout (60 seconds per file) or malformed API response. `risk-level` is then `INCOMPLETE`, `findings-count` is `unknown`, and the log and PR comment say which files were not scanned and why.
+
+The same applies if `path` does not exist or it, or one of its subdirectories, cannot be read (`node_modules`, `.git` and `vendor` are not searched). A readable directory with no Dockerfiles passes.
 
 GitHub does not pass secrets to workflows triggered by pull requests from forks, so scans of those pull requests fail.
 
