@@ -1,0 +1,41 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash -n scan.sh && shellcheck -S warning scan.sh
+      - run: python3 -m unittest discover -s tests -v
+
+  fail-closed:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        token: ['', 'invalid']
+    steps:
+      - uses: actions/checkout@v4
+      - run: mkdir fixture && printf 'FROM python:3.8\n' > fixture/Dockerfile
+      - id: scan
+        continue-on-error: true
+        uses: ./
+        with:
+          token: ${{ matrix.token }}
+          path: fixture
+      - env:
+          OUTCOME: ${{ steps.scan.outcome }}
+          RISK_LEVEL: ${{ steps.scan.outputs.risk-level }}
+          FINDINGS_COUNT: ${{ steps.scan.outputs.findings-count }}
+        run: |
+          echo "outcome=$OUTCOME risk-level=$RISK_LEVEL findings-count=$FINDINGS_COUNT"
+          test "$OUTCOME" = failure
+          test "$RISK_LEVEL" = INCOMPLETE
+          test "$FINDINGS_COUNT" = unknown
